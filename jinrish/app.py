@@ -96,18 +96,6 @@ def wheel_units(delta, num=None) -> int:
     units = -round(delta / 40)  # 一格 120 → 3 行；小 delta 至少 1 行
     return units if units else (-1 if delta > 0 else 1)
 
-# 旧订单版示例文本（保留供解析测试/旧模块兼容，待办板界面不使用）
-SAMPLE = """老板，我要两盒土鸡蛋，李小梅 ***，***，备注：放前台，一共128元
-
-姓名：王大锤
-微信号：***
-地址：广东省深圳市南山区科技园路1号创新大厦302室
-商品：手工辣椒酱 x3
-金额：¥89.9
-备注：不要太辣
-
-张三 *** 上海市浦东新区张江镇碧波路690号 要一个保温杯 59元 加急"""
-
 
 def data_dir() -> Path:
     base = os.environ.get("ORDER_HELPER_DATA")
