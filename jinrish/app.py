@@ -11,10 +11,11 @@
 """
 from __future__ import annotations
 
+import calendar
 import math
 import os
 import tkinter as tk
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import font as tkfont, simpledialog, ttk
 
@@ -68,6 +69,9 @@ LIGHT = {
     "FIL_CORE_DOT": "#B8860B",
 }
 THEMES = {"dark": DARK, "light": LIGHT}
+
+# 未来计划快捷按钮：只留相对天数
+FUTURE_CHIPS = (("+1天", 1), ("+3天", 3), ("+7天", 7), ("+30天", 30))
 
 
 def apply_palette(name: str) -> str:
@@ -623,6 +627,10 @@ class App(tk.Tk):
             header, "☀️ 浅色" if self.theme == "dark" else "🌙 深色",
             self.toggle_theme, "secondary", "切换深色 / 浅色主题，选择会记住")
         theme_btn.place(relx=1.0, x=-132, rely=0.5, anchor="e")
+        future_btn = self._button(
+            header, "📅 未来计划", self.open_future, "secondary",
+            "把指定的事放到指定的日期，到那天自动出现在今日栏")
+        future_btn.place(relx=1.0, x=-246, rely=0.5, anchor="e")
 
         # 底部状态栏
         self._gold_line(self, color=GOLD_LIGHT)
@@ -937,6 +945,9 @@ class App(tk.Tk):
         Tooltip(title_lbl, "双击修改这件事（Shift+回车换行）")
         right = tk.Frame(row, bg=bg)
         right.pack(side="right", padx=(2, 6), pady=4, anchor="n")
+        if item.get("future"):
+            tk.Label(right, text="📅 计划", bg=bg, fg=GOLD_LIGHT,
+                     font=self.f_small).pack(anchor="e")
         if item.get("repeat_id"):
             if item.get("longterm_day"):
                 tag = (f"长期 · 第{item['longterm_day']}/"
@@ -1173,6 +1184,322 @@ class App(tk.Tk):
             self.relax_label_widget.config(text=f"{r_title}｜{r_tip}")
             self.set_status("新的一天，昨日/今日/明日已自动滚动")
         self.after(20_000, self._check_date_rollover)
+
+    # ---- 未来计划（指定日期，到那天自然显示）----
+    def open_future(self):
+        """未来计划窗口：选日期加计划 + 列表（倒计时/过期提醒/改期/删除）。"""
+        win = tk.Toplevel(self)
+        win.title("未来计划 · 今日事")
+        win.geometry("780x700")
+        win.minsize(620, 520)
+        win.configure(bg=CREAM)
+        apply_windows_dark_titlebar(win, dark=self.theme == "dark")
+        top = tk.Frame(win, bg=HEADER_BG)
+        top.pack(fill="x")
+        tk.Label(top, text="📅 未来计划", bg=HEADER_BG, fg=GOLD_SPECULAR,
+                 font=self.f_col).pack(side="left", padx=16, pady=10)
+        tk.Label(top, text="指定事情放指定日期，到那天自动出现在今日栏",
+                 bg=HEADER_BG, fg=MUTED, font=self.f_small).pack(
+                     side="left", pady=10)
+        self._gold_line(win)
+
+        state = {"selected": self._today + timedelta(days=3),
+                 "view": None, "reschedule": None}
+        state["view"] = (state["selected"].year, state["selected"].month)
+
+        form = tk.Frame(win, bg=CARD)
+        form.pack(fill="x", padx=12, pady=(12, 6))
+        left = tk.Frame(form, bg=CARD)
+        left.pack(side="left", padx=(12, 8), pady=10, anchor="n")
+        nav = tk.Frame(left, bg=CARD)
+        nav.pack(fill="x")
+        prev_btn = tk.Label(nav, text="‹", bg=CARD, fg=GOLD,
+                            font=(self.f_body[0], 16, "bold"), cursor="hand2")
+        prev_btn.pack(side="left", padx=4)
+        month_lbl = tk.Label(nav, text="", bg=CARD, fg=INK, font=self.f_body)
+        month_lbl.pack(side="left", expand=True)
+        next_btn = tk.Label(nav, text="›", bg=CARD, fg=GOLD,
+                            font=(self.f_body[0], 16, "bold"), cursor="hand2")
+        next_btn.pack(side="right", padx=4)
+        grid = tk.Frame(left, bg=CARD)
+        grid.pack(pady=(4, 2))
+        for i, wd in enumerate("一二三四五六日"):
+            tk.Label(grid, text=wd, bg=CARD, fg=MUTED,
+                     font=self.f_small, width=4).grid(row=0, column=i, pady=2)
+        day_cells = []
+        for r in range(6):
+            for c in range(7):
+                cell = tk.Label(grid, text="", bg=CARD, fg=INK,
+                                font=self.f_body, width=4, pady=3,
+                                cursor="hand2")
+                cell.grid(row=r + 1, column=c, padx=1, pady=1)
+                day_cells.append(cell)
+        sel_lbl = tk.Label(left, text="", bg=CARD, fg=GOLD_LIGHT,
+                           font=self.f_small)
+        sel_lbl.pack(pady=(4, 0))
+
+        right = tk.Frame(form, bg=CARD)
+        right.pack(side="left", fill="both", expand=True, padx=(4, 12), pady=10)
+        tk.Label(right, text="计划内容（回车添加 · Shift+回车换行写细节）",
+                 bg=CARD, fg=MUTED, font=self.f_small, anchor="w").pack(fill="x")
+        box = tk.Text(right, font=self.f_body, bg=SURFACE, fg=INK,
+                      insertbackground=GOLD_LIGHT, relief="flat",
+                      highlightthickness=1, highlightbackground=BORDER,
+                      highlightcolor=GOLD_LIGHT, wrap="word", height=4,
+                      padx=8, pady=6, undo=True)
+        box.pack(fill="x", pady=(4, 8))
+        chips = tk.Frame(right, bg=CARD)
+        chips.pack(fill="x")
+        hint_lbl = tk.Label(right, text="", bg=CARD, fg=GOLD_LIGHT,
+                            font=self.f_small, anchor="w", wraplength=380,
+                            justify="left")
+        hint_lbl.pack(fill="x", pady=(6, 0))
+
+        wrap, _canvas, body, _area = self._scroll_area(win, CARD)
+        wrap.pack(fill="both", expand=True, padx=12, pady=(6, 12))
+
+        def fmt_day(d):
+            return f"{d.year}年{d.month}月{d.day}日 · 星期{WEEKDAYS[d.weekday()]}"
+
+        def countdown(d):
+            n = TodoStore.days_until(d, self._today)
+            if n < 0:
+                return f"已过期{-n}天", True
+            if n == 0:
+                return "就是今天", False
+            if n == 1:
+                return "明天", False
+            return f"还有{n}天", False
+
+        def render_calendar():
+            y, m = state["view"]
+            month_lbl.config(text=f"{y}年{m}月")
+            weeks = calendar.monthcalendar(y, m)
+            flat = [d for wk in weeks for d in wk]
+            flat += [0] * (42 - len(flat))
+            for cell, dnum in zip(day_cells, flat):
+                if not dnum:
+                    cell.config(text="", bg=CARD, fg=MUTED, cursor="arrow",
+                                highlightthickness=0)
+                    cell.unbind("<Button-1>")
+                    continue
+                d = date(y, m, dnum)
+                past = d <= self._today
+                selected = d == state["selected"]
+                cell.config(
+                    text=str(dnum),
+                    bg=GOLD if selected else SURFACE_ALT if d == self._today else CARD,
+                    fg=ON_GOLD if selected else MUTED if past else INK,
+                    cursor="arrow" if past else "hand2",
+                    highlightthickness=1 if d == self._today else 0,
+                    highlightbackground=GOLD_LIGHT)
+                if past:
+                    cell.unbind("<Button-1>")
+                else:
+                    cell.bind("<Button-1>", lambda _e, dd=d: pick(dd))
+            n_txt, _ = countdown(state["selected"])
+            sel_lbl.config(text=f"已选 {fmt_day(state['selected'])}（{n_txt}）")
+
+        def pick(d):
+            state["selected"] = d
+            state["view"] = (d.year, d.month)
+            render_calendar()
+
+        def shift_month(delta):
+            y, m = state["view"]
+            m += delta
+            y += (m - 1) // 12
+            m = (m - 1) % 12 + 1
+            state["view"] = (y, m)
+            render_calendar()
+
+        prev_btn.bind("<Button-1>", lambda _e: shift_month(-1))
+        next_btn.bind("<Button-1>", lambda _e: shift_month(1))
+
+        for label, days in FUTURE_CHIPS:
+            target = lambda days=days: self._today + timedelta(days=days)
+            chip = tk.Label(chips, text=label, bg=SURFACE_ALT, fg=INK,
+                            font=self.f_small, cursor="hand2", padx=9, pady=5,
+                            highlightthickness=1, highlightbackground=BORDER)
+            chip.pack(side="left", padx=(0, 6))
+            chip.bind("<Button-1>", lambda _e, t=target: pick(t()))
+
+        def render_list():
+            for w in body.winfo_children():
+                w.destroy()
+            plans = self.store.future_plans(self._today)
+            if not plans:
+                tk.Label(body, text="还没有未来计划。在上面选个日期，写下那天要做的事吧，"
+                                    "比如元旦的小计划。",
+                         bg=CARD, fg=MUTED, font=self.f_body,
+                         wraplength=560, justify="left").pack(
+                             padx=14, pady=16, anchor="w")
+                return
+            last_day = None
+            for day, item in plans:
+                if day != last_day:
+                    last_day = day
+                    n_txt, overdue = countdown(day)
+                    head = tk.Frame(body, bg=CARD)
+                    head.pack(fill="x", padx=10, pady=(12, 4))
+                    tk.Label(head, text=fmt_day(day), bg=CARD,
+                             fg=RED if overdue else GOLD_LIGHT,
+                             font=self.f_body).pack(side="left")
+                    tk.Label(head, text=("⚠ " if overdue else "") + n_txt,
+                             bg=CARD, fg=RED if overdue else GOLD,
+                             font=self.f_small).pack(side="right")
+                    tk.Frame(body, bg=RED if overdue else BORDER,
+                             height=1).pack(fill="x", padx=10)
+                done = bool(item.get("done"))
+                _n, overdue = countdown(day)
+                row = tk.Frame(body, bg=SURFACE if overdue and not done else CARD,
+                               highlightthickness=1 if overdue and not done else 0,
+                               highlightbackground=RED)
+                row.pack(fill="x", padx=14, pady=2)
+                check = tk.Label(row, text="☑" if done else "☐",
+                                 bg=row["bg"],
+                                 fg=GOLD_LIGHT if done else RED if overdue else MUTED,
+                                 font=(self.f_body[0], 14), cursor="hand2")
+                check.pack(side="left", pady=4, anchor="n")
+                check.bind("<Button-1>", lambda _e, d=day, it=item: toggle(d, it))
+                star = tk.Label(row, text="★" if item.get("star") else "☆",
+                                bg=row["bg"],
+                                fg=GOLD_LIGHT if item.get("star") else MUTED,
+                                font=(self.f_body[0], 14), cursor="hand2")
+                star.pack(side="left", pady=4, anchor="n")
+                star.bind("<Button-1>", lambda _e, d=day, it=item: toggle_star(d, it))
+                lines = item["text"].split("\n")
+                text_box = tk.Frame(row, bg=row["bg"])
+                text_box.pack(side="left", fill="x", expand=True,
+                              pady=6, anchor="nw")
+                title = tk.Label(text_box, text=lines[0], bg=row["bg"],
+                                 fg=MUTED if done else INK,
+                                 font=self.f_done if done else self.f_body,
+                                 anchor="w", justify="left", wraplength=430)
+                title.pack(anchor="w")
+                detail = None
+                if len(lines) > 1:
+                    detail = tk.Label(text_box, text="\n".join(lines[1:]),
+                                      bg=row["bg"], fg=MUTED,
+                                      font=self.f_detail_done if done else self.f_detail,
+                                      anchor="w", justify="left", wraplength=430)
+                    detail.pack(anchor="w", pady=(2, 0))
+                for w in (text_box, title, detail):
+                    if w is not None:
+                        w.bind("<Double-1>",
+                               lambda _e, d=day, it=item: edit(d, it))
+                Tooltip(title, "双击修改这条计划")
+                ops = tk.Frame(row, bg=row["bg"])
+                ops.pack(side="right", padx=(4, 8), pady=4, anchor="n")
+                move_btn = tk.Label(ops, text="改期", bg=row["bg"], fg=GOLD,
+                                    font=self.f_small, cursor="hand2")
+                move_btn.pack(side="left", padx=(0, 8))
+                move_btn.bind("<Button-1>",
+                              lambda _e, d=day, it=item: start_reschedule(d, it))
+                del_btn = tk.Label(ops, text="×", bg=row["bg"], fg=MUTED,
+                                   font=(self.f_body[0], 13), cursor="hand2")
+                del_btn.pack(side="left")
+                del_btn.bind("<Button-1>",
+                             lambda _e, d=day, it=item: delete(d, it))
+                Tooltip(del_btn, "删除这条计划")
+
+        def after_change(msg):
+            self._refresh_all()
+            render_list()
+            hint_lbl.config(text=msg)
+            self.set_status(msg)
+
+        def toggle(day, item):
+            self.store.toggle(day, item["id"])
+            after_change(f"{'取消完成' if item.get('done') else '完成'}："
+                         f"{self._short(item['text'])}")
+
+        def toggle_star(day, item):
+            self.store.toggle_star(day, item["id"])
+            after_change(f"{'取消标星' if item.get('star') else '★ 已标星'}："
+                         f"{self._short(item['text'])}")
+
+        def delete(day, item):
+            if self.store.delete(day, item["id"]):
+                after_change(f"已删除计划：{self._short(item['text'])}")
+
+        def edit(day, item):
+            dlg = tk.Toplevel(win)
+            dlg.title("修改计划")
+            dlg.configure(bg=CARD)
+            dlg.transient(win)
+            apply_windows_dark_titlebar(dlg, dark=self.theme == "dark")
+            tk.Label(dlg, text="改成：（回车保存 · Shift+回车换行 · Esc 取消）",
+                     bg=CARD, fg=MUTED, font=self.f_small).pack(
+                         anchor="w", padx=14, pady=(12, 6))
+            ebox = tk.Text(dlg, font=self.f_body, bg=SURFACE, fg=INK,
+                           insertbackground=GOLD_LIGHT, relief="flat",
+                           highlightthickness=1, highlightbackground=BORDER,
+                           highlightcolor=GOLD_LIGHT, wrap="word", width=44,
+                           height=max(2, min(8, item["text"].count("\n") + 2)),
+                           padx=8, pady=6, undo=True)
+            ebox.pack(fill="both", expand=True, padx=14)
+            ebox.insert("1.0", item["text"])
+            ebox.mark_set("insert", "end")
+            btns = tk.Frame(dlg, bg=CARD)
+            btns.pack(fill="x", padx=14, pady=12)
+
+            def save():
+                new = ebox.get("1.0", "end-1c")
+                dlg.destroy()
+                if new.strip() and self.store.edit(day, item["id"], new):
+                    after_change(f"已修改计划：{self._short(new.strip())}")
+
+            self._button(btns, "保存", save, "amber").pack(side="right")
+            self._button(btns, "取消", dlg.destroy).pack(side="right", padx=(0, 8))
+            ebox.bind("<Shift-Return>",
+                      lambda _e: ebox.insert("insert", "\n") or "break")
+            ebox.bind("<Return>", lambda _e: save() or "break")
+            ebox.bind("<Escape>", lambda _e: dlg.destroy())
+            dlg.grab_set()
+            ebox.focus_set()
+
+        def start_reschedule(day, item):
+            state["reschedule"] = (day, item)
+            hint_lbl.config(
+                text=f"改期中：{self._short(item['text'])}（原 {fmt_day(day)}）"
+                     "——在左边日历选新日期，再点「确认改期」")
+            add_btn.config(text="确认改期")
+
+        def add_or_confirm():
+            if state["reschedule"]:
+                day, item = state["reschedule"]
+                target = state["selected"]
+                state["reschedule"] = None
+                add_btn.config(text="＋ 添加计划")
+                if self.store.reschedule(day, item["id"], target):
+                    after_change(f"已改期到{fmt_day(target)}："
+                                 f"{self._short(item['text'])}")
+                return
+            text = box.get("1.0", "end-1c").strip()
+            if not text:
+                hint_lbl.config(text="先写下计划内容吧")
+                box.focus_set()
+                return
+            item = self.store.add_future(state["selected"], text,
+                                         today=self._today)
+            if item is None:
+                hint_lbl.config(text="日期要选在今天之后哦")
+                return
+            box.delete("1.0", "end")
+            after_change(f"已安排到{fmt_day(state['selected'])}："
+                         f"{self._short(text)}，到那天会自动显示")
+            box.focus_set()
+
+        add_btn = self._button(chips, "＋ 添加计划", add_or_confirm, "amber",
+                               "把计划放到选中的日期")
+        add_btn.pack(side="right")
+        box.bind("<Shift-Return>",
+                 lambda _e: box.insert("insert", "\n") or "break")
+        box.bind("<Return>", lambda _e: add_or_confirm() or "break")
+        render_calendar()
+        render_list()
+        box.focus_set()
 
     def open_history(self):
         """历史窗口：按日期倒序、完成率、搜索、旧未完成顺延到今日。"""

@@ -20,6 +20,9 @@
 主题选择同存 "_theme" 键："dark"（默认）或 "light"，下次打开保持。
 睡眠互动同存 "_sleep" 键：{"2026-12-27": "23-0"}，记的是回答当天
 （昨晚几点睡的），同一天显示已选与回复，次日重新提问；只温和提醒，不责备。
+未来计划：指定日期的计划直接存进那一天的待办桶并带 "future": true 标记，
+到日子自然出现在明日/今日栏；未来计划列表汇总所有带标记的条目，
+过期未完成的也列出提醒，不重复生成、不另存一份数据。
 """
 from __future__ import annotations
 
@@ -94,13 +97,66 @@ class TodoStore:
         items = self.list_day(day)
         return sum(1 for x in items if x.get("done")), len(items)
 
-    def add(self, day: date, text: str) -> dict | None:
+    def add(self, day: date, text: str, future: bool = False) -> dict | None:
         text = normalize_text(text)
         if not text:
             return None
         item = {"id": uuid.uuid4().hex[:12], "text": text, "done": False,
                 "created": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        if future:
+            item["future"] = True
         self.data.setdefault(self._key(day), []).append(item)
+        self._save()
+        return item
+
+    # ---- 未来计划（指定日期，到那天自然显示）----
+    def add_future(self, day: date, text: str,
+                   today: date | None = None) -> dict | None:
+        """把计划放到指定日期（须晚于今天）。存入那天的桶，带 future 标记。"""
+        if day <= (today or date.today()):
+            return None
+        return self.add(day, text, future=True)
+
+    def future_plans(self, today: date | None = None) -> list[tuple[date, dict]]:
+        """所有未来计划（带 future 标记），按日期升序、标星优先。
+
+        含已到期/过期的未完成计划（列表里高亮提醒）；已完成且已过期的
+        不再列出，避免列表越积越长。数据本身仍留在对应日期桶里。
+        """
+        t = today or date.today()
+        out = []
+        for day in sorted(self.all_days()):
+            for item in self.list_day(day):
+                if not item.get("future"):
+                    continue
+                if day < t and item.get("done"):
+                    continue
+                out.append((day, item))
+        return out
+
+    @staticmethod
+    def days_until(day: date, today: date | None = None) -> int:
+        """还有几天：0=今天，1=明天，负数=已过期几天。"""
+        return (day - (today or date.today())).days
+
+    def reschedule(self, from_day: date, item_id: str,
+                   to_day: date) -> dict | None:
+        """把一条待办改到另一个日期（保留 id/星标/标记，不重复生成）。"""
+        item = self._find(from_day, item_id)
+        if item is None:
+            return None
+        if to_day == from_day:
+            return item
+        src = self.data.get(self._key(from_day), [])
+        kept = [x for x in src if x.get("id") != item_id]
+        if kept:
+            self.data[self._key(from_day)] = kept
+        else:
+            self.data.pop(self._key(from_day), None)
+        # 目标日已有同一条（同 id）时不重复放
+        bucket = self.data.setdefault(self._key(to_day), [])
+        if not any(x.get("id") == item_id for x in bucket):
+            bucket.append(item)
         self._save()
         return item
 
@@ -180,6 +236,8 @@ class TodoStore:
                  "carried_from": self._key(from_day)}
         if item.get("star"):
             moved["star"] = True
+        if item.get("future"):
+            moved["future"] = True
         rid = item.get("repeat_id")
         if rid:
             for k in ("repeat_id", "repeat_kind", "longterm_day",
