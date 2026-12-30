@@ -4,7 +4,7 @@
 
 一款深色/浅色主题切换 · 纯本地、零联网的桌面待办板。黑曜底、赤金字，打开就是昨天、今天、明天的事，不多不少。
 
-<!-- 界面预览图 assets/preview.png 待通过 GitHub 网页上传后恢复此行 -->
+![今日事 · 待办板](assets/cover.png)
 
 ## 为什么做它
 
@@ -66,3 +66,8 @@ python -m unittest discover -s tests -v
 ## License
 
 [MIT](LICENSE)
+
+
+## 让 AI 助手帮你管待办
+
+数据是纯本地 JSON，你的 AI 助手也能读写：仓库自带 skill 和脚本，见 [AI 使用说明](AI_GUIDE.md)。
