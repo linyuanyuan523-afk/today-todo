@@ -29,7 +29,7 @@
 需要 Python 3.10+（标准库 tkinter，无第三方依赖）。
 
 ```bash
-git clone https://github.com/linyuanyuan523-afk/today-todo.git
+git clone https://github.com/perceptive-fox/today-todo.git
 cd today-todo
 python main.py
 ```
